@@ -23,7 +23,7 @@ def index(request: Request):
 
     cursor.execute("""
         SELECT
-            s.id, s.number, s.status,
+            s.id, s.number, s.status, s.hall_id,
             h.name AS hall_name, h.price_coefficient,
             p.cpu, p.gpu, p.ram_gb,
             sess.id AS active_session_id,
@@ -48,6 +48,29 @@ def index(request: Request):
             seat["session_start_str"] = seat["session_start"].strftime("%Y-%m-%d %H:%M:%S")
         else:
             seat["session_start_str"] = ""
+        # Which hall has no free seats (analytic SQL, not computed in code)
+    cursor.execute("""
+        SELECT h.id,
+               CASE WHEN COUNT(CASE WHEN s.status = 'available' THEN 1 END) = 0
+                    THEN 1 ELSE 0 END AS is_full
+        FROM halls h
+        LEFT JOIN seats s ON s.hall_id = h.id
+        GROUP BY h.id
+    """)
+    full_by_hall = {row["id"]: bool(row["is_full"]) for row in cursor.fetchall()}
+
+    # Group seats into zones: VIP first, then the other halls by id
+    zones_map = {}
+    for seat in seats:
+        zone = zones_map.setdefault(seat["hall_id"], {
+            "id": seat["hall_id"],
+            "name": seat["hall_name"],
+            "coefficient": seat["price_coefficient"],
+            "is_full": full_by_hall.get(seat["hall_id"], False),
+            "seats": []
+        })
+        zone["seats"].append(seat)
+    zones = sorted(zones_map.values(), key=lambda z: (0 if z["name"] == "VIP" else 1, z["id"]))
 
     cursor.execute("SELECT * FROM tariffs")
     tariffs = cursor.fetchall()
@@ -85,6 +108,7 @@ def index(request: Request):
     return templates.TemplateResponse("index.html", {
         "request": request,
         "seats": seats,
+        "zones": zones,
         "tariffs": tariffs,
         "clients": clients,
         "products": products,

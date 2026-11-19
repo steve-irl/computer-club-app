@@ -59,6 +59,15 @@
         .main { flex: 1; padding: 25px 40px; display: flex; flex-direction: column; justify-content: space-between; }
         .main h2 { font-size: 20px; font-weight: 400; text-align: center; margin-bottom: 20px; }
 
+        .zones { flex: 1; overflow-y: auto; min-height: 0; }
+        .zone { margin-bottom: 22px; }
+        .zone-title { max-width: 900px; margin: 0 auto 10px; font-size: 16px; color: #cccccc; }
+        .zone-coef { color: #888888; font-size: 13px; margin-left: 6px; }
+        .zone-full {
+            margin-left: 10px; padding: 2px 8px; background: #c92a2a;
+            color: #ffffff; font-size: 12px; border-radius: 3px;
+        }
+
         .grid {
             display: grid; grid-template-columns: repeat(5, 1fr);
             gap: 25px; max-width: 900px; margin: 0 auto; width: 100%;
@@ -157,22 +166,32 @@
     <div class="main">
         <h2>Карта залу</h2>
 
-        <div class="grid">
-            {% for seat in seats %}
-            <div class="pc-card {{ seat.status }}"
-                 data-id="{{ seat.id }}"
-                 data-number="{{ seat.number }}"
-                 data-status="{{ seat.status }}"
-                 data-hall="{{ seat.hall_name }}"
-                 data-session-id="{{ seat.active_session_id or '' }}"
-                 data-client="{{ seat.active_client_name or '' }}"
-                 data-balance="{{ seat.active_client_balance or '0' }}"
-                 data-tariff="{{ seat.active_tariff_name or '' }} ({{ seat.active_tariff_price or '0' }} грн × {{ seat.price_coefficient }})"
-                 data-start="{{ seat.session_start_str }}"
-                 data-bar="{{ seat.bar_total }}"
-                 title="Зал: {{ seat.hall_name }} (x{{ seat.price_coefficient }}) | {{ seat.cpu }}, {{ seat.gpu }}, {{ seat.ram_gb }}GB"
-                 onclick="handlePCClick(this)">
-                🖥️ PC {{ seat.number }}
+                       <div class="zones">
+            {% for zone in zones %}
+            <div class="zone">
+                <div class="zone-title">
+                    {{ zone.name }} <span class="zone-coef">x{{ zone.coefficient }}</span>
+                    {% if zone.is_full %}<span class="zone-full">Повна посадка</span>{% endif %}
+                </div>
+                <div class="grid">
+                    {% for seat in zone.seats %}
+                    <div class="pc-card {{ seat.status }}"
+                         data-id="{{ seat.id }}"
+                         data-number="{{ seat.number }}"
+                         data-status="{{ seat.status }}"
+                         data-hall="{{ seat.hall_name }}"
+                         data-session-id="{{ seat.active_session_id or '' }}"
+                         data-client="{{ seat.active_client_name or '' }}"
+                         data-balance="{{ seat.active_client_balance or '0' }}"
+                         data-tariff="{{ seat.active_tariff_name or '' }} ({{ seat.active_tariff_price or '0' }} грн × {{ seat.price_coefficient }})"
+                         data-start="{{ seat.session_start_str }}"
+                         data-bar="{{ seat.bar_total }}"
+                         title="Зал: {{ seat.hall_name }} (x{{ seat.price_coefficient }}) | {{ seat.cpu }}, {{ seat.gpu }}, {{ seat.ram_gb }}GB"
+                         onclick="handlePCClick(this)">
+                        🖥️ PC {{ seat.number }}
+                    </div>
+                    {% endfor %}
+                </div>
             </div>
             {% endfor %}
         </div>
