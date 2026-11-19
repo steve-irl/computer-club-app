@@ -2,10 +2,10 @@ from fastapi import FastAPI, Request, Form
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 import mysql.connector
-import math
 
 app = FastAPI()
 templates = Jinja2Templates(directory="templates")
+
 
 def get_db():
     return mysql.connector.connect(
@@ -15,14 +15,15 @@ def get_db():
         database="computer_club"
     )
 
+
 @app.get("/")
 def index(request: Request):
     conn = get_db()
     cursor = conn.cursor(dictionary=True)
 
     cursor.execute("""
-        SELECT 
-            s.id, s.number, s.status, 
+        SELECT
+            s.id, s.number, s.status,
             h.name AS hall_name, h.price_coefficient,
             p.cpu, p.gpu, p.ram_gb,
             sess.id AS active_session_id,
@@ -54,6 +55,30 @@ def index(request: Request):
     cursor.execute("SELECT id, full_name, deposit_balance FROM clients")
     clients = cursor.fetchall()
 
+    # Bar products for the order form
+    cursor.execute("SELECT id, name, category, price, stock_quantity FROM products ORDER BY category, name")
+    products = cursor.fetchall()
+    for p in products:
+        p["price"] = float(p["price"])
+
+    # Orders of all active sessions, grouped by session id
+    cursor.execute("""
+        SELECT o.id, o.session_id, o.quantity, o.total_price, p.name
+        FROM orders o
+        JOIN products p ON o.product_id = p.id
+        JOIN sessions s ON o.session_id = s.id
+        WHERE s.status = 'active'
+        ORDER BY o.id
+    """)
+    orders_by_session = {}
+    for o in cursor.fetchall():
+        orders_by_session.setdefault(o["session_id"], []).append({
+            "id": o["id"],
+            "name": o["name"],
+            "quantity": o["quantity"],
+            "total": float(o["total_price"])
+        })
+
     cursor.close()
     conn.close()
 
@@ -61,8 +86,11 @@ def index(request: Request):
         "request": request,
         "seats": seats,
         "tariffs": tariffs,
-        "clients": clients
+        "clients": clients,
+        "products": products,
+        "orders_by_session": orders_by_session
     })
+
 
 @app.post("/start-session")
 def start_session(
@@ -84,6 +112,83 @@ def start_session(
     conn.close()
     return RedirectResponse(url="/", status_code=303)
 
+
+@app.post("/add-order")
+def add_order(
+    session_id: int = Form(...),
+    product_id: int = Form(...),
+    quantity: int = Form(...)
+):
+    conn = get_db()
+    cursor = conn.cursor(dictionary=True)
+    error = ""
+
+    cursor.execute("SELECT seat_id FROM sessions WHERE id = %s AND status = 'active'", (session_id,))
+    sess = cursor.fetchone()
+
+    cursor.execute("SELECT price, stock_quantity FROM products WHERE id = %s FOR UPDATE", (product_id,))
+    prod = cursor.fetchone()
+
+    if quantity < 1:
+        error = "quantity"
+    elif not sess or not prod:
+        error = "notfound"
+    elif prod["stock_quantity"] < quantity:
+        error = "stock"
+    else:
+        total = prod["price"] * quantity
+        cursor.execute(
+            "INSERT INTO orders (quantity, total_price, session_id, product_id) VALUES (%s, %s, %s, %s)",
+            (quantity, total, session_id, product_id)
+        )
+        cursor.execute(
+            "UPDATE products SET stock_quantity = stock_quantity - %s WHERE id = %s",
+            (quantity, product_id)
+        )
+        conn.commit()
+
+    cursor.close()
+    conn.close()
+
+    params = []
+    if sess:
+        params.append("seat=%d" % sess["seat_id"])
+    if error:
+        params.append("error=" + error)
+    url = "/"
+    if params:
+        url += "?" + "&".join(params)
+    return RedirectResponse(url=url, status_code=303)
+
+
+@app.post("/remove-order")
+def remove_order(order_id: int = Form(...)):
+    conn = get_db()
+    cursor = conn.cursor(dictionary=True)
+
+    cursor.execute("""
+        SELECT o.quantity, o.product_id, s.seat_id
+        FROM orders o
+        JOIN sessions s ON o.session_id = s.id
+        WHERE o.id = %s AND s.status = 'active'
+    """, (order_id,))
+    row = cursor.fetchone()
+
+    url = "/"
+    if row:
+        cursor.execute(
+            "UPDATE products SET stock_quantity = stock_quantity + %s WHERE id = %s",
+            (row["quantity"], row["product_id"])
+        )
+        cursor.execute("DELETE FROM orders WHERE id = %s", (order_id,))
+        conn.commit()
+        url = "/?seat=%d" % row["seat_id"]
+
+    cursor.close()
+    conn.close()
+    return RedirectResponse(url=url, status_code=303)
+
+
 @app.post("/finish-session")
 def finish_session(session_id: int = Form(...)):
     conn = get_db()
@@ -92,7 +197,7 @@ def finish_session(session_id: int = Form(...)):
     cursor.execute("UPDATE sessions SET end_time = NOW() WHERE id = %s", (session_id,))
 
     cursor.execute("""
-        SELECT 
+        SELECT
             s.client_id, s.seat_id,
             t.price AS tariff_price,
             h.price_coefficient,

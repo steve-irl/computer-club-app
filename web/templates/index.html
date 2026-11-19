@@ -10,6 +10,7 @@
         .sidebar {
             width: 300px; background-color: #252526; padding: 25px 20px;
             border-right: 1px solid #3c3c3c; display: flex; flex-direction: column;
+            overflow-y: auto;
         }
         .sidebar h2 { font-size: 20px; font-weight: 400; text-align: center; margin-bottom: 25px; }
         label { display: block; font-size: 13px; color: #cccccc; margin-bottom: 5px; margin-top: 14px; }
@@ -28,11 +29,32 @@
         .btn-finish { background-color: #c92a2a; }
         .btn-finish:hover { background-color: #a61e1e; }
 
+        .btn-add { background-color: #288c34; margin-top: 14px; }
+        .btn-add:hover { background-color: #206f2a; }
+
         .session-info {
             background: #1e1e1e; border: 1px solid #444; border-radius: 4px;
             padding: 12px; margin-top: 10px; font-size: 14px; line-height: 1.6;
         }
         .session-info span { color: #9cdcfe; font-weight: 500; }
+
+        /* Bar menu */
+        .bar-title {
+            font-size: 16px; font-weight: 400; margin-top: 18px; padding-top: 14px;
+            border-top: 1px solid #3c3c3c;
+        }
+        .bar-orders { margin-top: 8px; }
+        .bar-row {
+            display: flex; align-items: center; justify-content: space-between; gap: 8px;
+            background: #1e1e1e; border: 1px solid #444; border-radius: 3px;
+            padding: 6px 10px; margin-bottom: 6px; font-size: 13px;
+        }
+        .bar-remove {
+            background: none; border: none; color: #d92626; font-size: 18px;
+            cursor: pointer; line-height: 1;
+        }
+        .bar-remove:hover { color: #ff5555; }
+        .bar-empty { font-size: 13px; color: #888888; padding: 6px 0; }
 
         .main { flex: 1; padding: 25px 40px; display: flex; flex-direction: column; justify-content: space-between; }
         .main h2 { font-size: 20px; font-weight: 400; text-align: center; margin-bottom: 20px; }
@@ -66,6 +88,7 @@
     <div class="sidebar">
         <h2>Управління сесіями</h2>
 
+        <!-- START SESSION (free PC) -->
         <form id="start_form" action="/start-session" method="POST">
             <label>Обраний ПК:</label>
             <input type="text" id="selected_pc_display" placeholder="Клікніть на ПК на карті" readonly required>
@@ -88,9 +111,8 @@
             <button type="submit" class="btn btn-start" id="submit_btn" disabled>Старт</button>
         </form>
 
-        <form id="finish_form" action="/finish-session" method="POST" style="display: none;">
-            <input type="hidden" name="session_id" id="finish_session_id">
-            
+        <!-- ACTIVE SESSION (occupied PC): info, bar, finish -->
+        <div id="session_panel" style="display: none;">
             <div class="session-info">
                 <div>Місце: <span id="info_pc"></span></div>
                 <div>Клієнт: <span id="info_client"></span></div>
@@ -100,8 +122,36 @@
                 <div>Замовлення бару: <span id="info_bar"></span> грн</div>
             </div>
 
-            <button type="submit" class="btn btn-finish">Завершити та списати кошти</button>
-        </form>
+            <h3 class="bar-title">Бар</h3>
+            <div id="bar_orders" class="bar-orders"></div>
+
+            <form id="order_form" action="/add-order" method="POST">
+                <input type="hidden" name="session_id" id="order_session_id">
+
+                <label>Товар:</label>
+                <select name="product_id" required>
+                    {% for category, items in products|groupby('category') %}
+                    <optgroup label="{{ category }}">
+                        {% for p in items %}
+                        <option value="{{ p.id }}" {% if p.stock_quantity <= 0 %}disabled{% endif %}>
+                            {{ p.name }} — {{ '%.2f'|format(p.price) }} грн (залишок: {{ p.stock_quantity }})
+                        </option>
+                        {% endfor %}
+                    </optgroup>
+                    {% endfor %}
+                </select>
+
+                <label>Кількість:</label>
+                <input type="number" name="quantity" value="1" min="1" required>
+
+                <button type="submit" class="btn btn-add">Додати в замовлення</button>
+            </form>
+
+            <form id="finish_form" action="/finish-session" method="POST">
+                <input type="hidden" name="session_id" id="finish_session_id">
+                <button type="submit" class="btn btn-finish">Завершити та списати кошти</button>
+            </form>
+        </div>
     </div>
 
     <div class="main">
@@ -136,6 +186,46 @@
     </div>
 
     <script>
+        const ordersBySession = {{ orders_by_session | tojson }};
+
+        function renderOrders(sessionId) {
+            const box = document.getElementById('bar_orders');
+            box.innerHTML = '';
+            const items = ordersBySession[sessionId] || [];
+
+            if (items.length === 0) {
+                const empty = document.createElement('div');
+                empty.className = 'bar-empty';
+                empty.textContent = 'Замовлень ще немає';
+                box.appendChild(empty);
+                return;
+            }
+
+            items.forEach(item => {
+                const row = document.createElement('form');
+                row.method = 'POST';
+                row.action = '/remove-order';
+                row.className = 'bar-row';
+
+                const text = document.createElement('span');
+                text.textContent = item.name + ' x' + item.quantity + ' — ' + item.total.toFixed(2) + ' грн';
+
+                const hidden = document.createElement('input');
+                hidden.type = 'hidden';
+                hidden.name = 'order_id';
+                hidden.value = item.id;
+
+                const btn = document.createElement('button');
+                btn.type = 'submit';
+                btn.className = 'bar-remove';
+                btn.title = 'Видалити позицію';
+                btn.textContent = '\u00d7';
+
+                row.append(text, hidden, btn);
+                box.appendChild(row);
+            });
+        }
+
         function handlePCClick(el) {
             const status = el.dataset.status;
             const number = el.dataset.number;
@@ -145,32 +235,57 @@
             el.classList.add('selected');
 
             const startForm = document.getElementById('start_form');
-            const finishForm = document.getElementById('finish_form');
+            const panel = document.getElementById('session_panel');
 
             if (status === 'available') {
-                finishForm.style.display = 'none';
+                panel.style.display = 'none';
                 startForm.style.display = 'block';
 
                 document.getElementById('seat_id').value = el.dataset.id;
                 document.getElementById('selected_pc_display').value = 'PC ' + number + ' (' + hall + ')';
                 document.getElementById('submit_btn').disabled = false;
-            } 
+            }
             else if (status === 'occupied') {
+                if (!el.dataset.sessionId) {
+                    alert('Для цього місця немає активної сесії');
+                    return;
+                }
                 startForm.style.display = 'none';
-                finishForm.style.display = 'block';
+                panel.style.display = 'block';
 
                 document.getElementById('finish_session_id').value = el.dataset.sessionId;
+                document.getElementById('order_session_id').value = el.dataset.sessionId;
                 document.getElementById('info_pc').textContent = 'PC ' + number + ' (' + hall + ')';
                 document.getElementById('info_client').textContent = el.dataset.client;
                 document.getElementById('info_balance').textContent = el.dataset.balance;
                 document.getElementById('info_tariff').textContent = el.dataset.tariff;
                 document.getElementById('info_start').textContent = el.dataset.start;
                 document.getElementById('info_bar').textContent = el.dataset.bar;
-            } 
+
+                renderOrders(el.dataset.sessionId);
+            }
             else {
                 alert('Цей ПК зараз недоступний (статус: ' + status + ')');
             }
         }
+
+        // After adding/removing an order the page reloads: reopen the same seat
+        (function () {
+            const params = new URLSearchParams(window.location.search);
+            const seatId = params.get('seat');
+            const error = params.get('error');
+
+            if (seatId) {
+                const card = document.querySelector('.pc-card[data-id="' + seatId + '"]');
+                if (card) { handlePCClick(card); }
+            }
+
+            if (error === 'stock') { alert('Недостатньо товару на складі'); }
+            else if (error === 'quantity') { alert('Кількість має бути не менше 1'); }
+            else if (error === 'notfound') { alert('Сесію або товар не знайдено'); }
+
+            if (seatId || error) { history.replaceState(null, '', '/'); }
+        })();
     </script>
 
 </body>
